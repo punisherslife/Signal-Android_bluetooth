@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: Audited Signal tag (this kit supports v8.28.4)
+        description: Audited Signal tag (this kit supports v8.37.3)
         type: string
         required: true
-        default: v8.28.4
+        default: v8.37.3
       native_archs:
         description: arm64 makes a smaller phone-only build; all builds all four ABIs
         type: choice
