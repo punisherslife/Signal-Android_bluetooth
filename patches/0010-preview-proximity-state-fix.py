@@ -160,7 +160,8 @@ def patch_active_call_manager(text: str) -> str:
     for declaration in ("    private var activeCallManager: ActiveCallManager? = null",
                         "  private var signalAudioManager: SignalAudioManager? = null"):
         indent = declaration[:len(declaration) - len(declaration.lstrip())]
-        text = replace_once(text, declaration, indent + "@Volatile\n" + declaration,
+        prefix = "" if "\n\n" + declaration in text else "\n"
+        text = replace_once(text, declaration, prefix + indent + "@Volatile\n" + declaration,
                             "publish audio manager identity")
     return replace_once(text, old, new, "ActiveCallManager HQ-state getter")
 
