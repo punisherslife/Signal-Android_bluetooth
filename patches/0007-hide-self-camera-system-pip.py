@@ -117,7 +117,7 @@ private fun StrongNoiseSuppressionToggle() {
 
 def patch_system_pip(text: str) -> str:
     if "PictureInPictureSelfPip(" not in text or "PIP_METRICS_SELF_PORTRAIT_WIDTH" not in text:
-        die("PictureInPictureCallScreen.kt is not the expected v8.28.4 shape")
+        die("PictureInPictureCallScreen.kt is not the expected v8.37.3 shape")
     if "hideSelfPreviewInSystemPip" in text or "CompactSystemPipAudioIndicator" in text:
         die("PictureInPictureCallScreen.kt already appears to contain patch 0007")
 

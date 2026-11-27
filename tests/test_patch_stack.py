@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise patch composition and rollback on files from the real pinned source.
 
-Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.28.4
+Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.37.3
 Only the patch-target files are copied. The supplied checkout is never edited.
 """
 import ast
@@ -44,6 +44,14 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run(['bash',str(KIT/'tools/optimized-kit/validate-signal-shape.sh'),str(root),'--rnnoise'],check=True)
     audio=(root/'app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/SignalAudioManager.kt').read_text()
     assert 'HqCallGainBridge.setHqEnabled(context, enabled)' in audio
+    # Preserve upstream's manager selection: Telecom calls must never be silently
+    # handed to the full manager with a conflicting routing owner.
+    assert 'return if (usesTelecom) {\n        TelecomAudioManager(context, eventListener)' in audio
+    assert 'protected open fun setHighQualityBluetoothAudio(enabled: Boolean) = Unit' in audio
+    api31=(root/'app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/FullSignalAudioManagerApi31.kt').read_text()
+    stable_route=api31.split('if (bluetoothDeviceStillAvailable) {',1)[1].split('return',1)[0]
+    assert 'clearCommunicationDevice(' not in stable_route
+
     manager=(root/'app/src/main/java/org/thoughtcrime/securesms/service/webrtc/SignalCallManager.java').read_text()
     assert 'callManager.setStrongNoiseSuppressionEnabled(enabled)' in manager
     assert 'Log.w(TAG, "Unable to toggle RNNoise Little"' not in manager

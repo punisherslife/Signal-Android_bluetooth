@@ -68,6 +68,7 @@ edit(
         (
             """  public static @NonNull LockManager.PhoneState getInCallPhoneState(@NonNull Context context, boolean localVideoEnabled, boolean remoteVideoEnabled) {
     if (localVideoEnabled || remoteVideoEnabled) {
+      logPhoneStateIfChanged(LockManager.PhoneState.IN_VIDEO, "localVideo: " + localVideoEnabled + " remoteVideo: " + remoteVideoEnabled);
       return LockManager.PhoneState.IN_VIDEO;
     }
     return getInCallPhoneState(context);

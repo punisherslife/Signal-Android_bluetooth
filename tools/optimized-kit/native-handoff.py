@@ -44,7 +44,7 @@ def inspect_aar(path):
     helper = runpy.run_path(str(Path(__file__).with_name('use-custom-ringrtc.py')))
     abis = helper['aar_abis'](path)
     wanted = {
-        'org/webrtc/PeerConnectionFactory.class': [b'nativeCreateRnnoiseAudioFrameProcessor', b'nativeSetRnnoiseAudioFrameProcessorEnabled'],
+        'org/webrtc/PeerConnectionFactory.class': [b'makeRnnoiseProcessor', b'enableRnnoiseProcessor'],
         'org/webrtc/audio/WebRtcAudioTrack.class': [b'HqCallGainBridge', b'registerAudioTrack', b'unregisterAudioTrack'],
         'org/signal/ringrtc/CallManager.class': [b'setStrongNoiseSuppressionEnabled', b'createRnnoiseAudioFrameProcessor'],
     }

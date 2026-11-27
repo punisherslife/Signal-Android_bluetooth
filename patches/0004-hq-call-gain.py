@@ -209,11 +209,11 @@ def patch_audio(text: str) -> str:
         die("SignalAudioManager.kt is missing the final v9+ hqBluetoothAudioEnabled property")
 
     # Exact shape produced by the uploaded production 0001 patch:
-    # base + legacy implementation each assign the incoming 'enabled' value.
+    # Only the legacy full manager assigns 'enabled'; the Telecom base is a no-op.
     text = inject_hq_assignments(
         text,
         label="SignalAudioManager.kt",
-        expected={"enabled": 2},
+        expected={"enabled": 1},
     )
 
     old_stop = "        is AudioManagerCommand.Stop -> stop(command.playDisconnect)\n"
@@ -224,12 +224,12 @@ def patch_audio(text: str) -> str:
 '''
     text = replace_once(text, old_stop, new_stop, "AudioManagerCommand.Stop")
 
-    old_shutdown = '''  fun shutdown() {
-    handler.post {
+    old_shutdown = '''  fun shutdown(onComplete: (() -> Unit)? = null) {
+    val posted = handler.post {
 '''
-    new_shutdown = '''  fun shutdown() {
+    new_shutdown = '''  fun shutdown(onComplete: (() -> Unit)? = null) {
     HqCallGainBridge.setHqEnabled(context, false)
-    handler.post {
+    val posted = handler.post {
 '''
     text = replace_once(text, old_shutdown, new_shutdown, "SignalAudioManager.shutdown")
     return text

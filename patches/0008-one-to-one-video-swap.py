@@ -50,7 +50,7 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
 
 def patch_call_screen(text: str) -> str:
     if "MoveableLocalVideoRenderer(" not in text or "CallParticipantsPager(" not in text:
-        die("CallScreen.kt is not the expected v8.28.4 shape")
+        die("CallScreen.kt is not the expected v8.37.3 shape")
     if "oneToOneSwapActive" in text or "MoveableRemoteVideoRenderer(" in text:
         die("CallScreen.kt already appears to contain patch 0008")
 

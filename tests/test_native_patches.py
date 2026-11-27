@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test strict native transforms on pinned sources, without downloading weights.
 
-Usage: test_native_patches.py <WebRTC-7871k> <RingRTC-2.72.0>
+Usage: test_native_patches.py <WebRTC-8037e> <RingRTC-2.75.0>
 The test uses marked vendor placeholders ONLY to exercise patch construction.
 It does not compile RNNoise or claim an Android/native integration build.
 """

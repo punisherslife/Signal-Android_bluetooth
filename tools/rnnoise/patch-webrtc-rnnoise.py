@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install RNNoise into the verified WebRTC 7871k Android source layout.
+"""Install RNNoise into the verified WebRTC 8037e Android source layout.
 
 Strict transformations are computed before writes. The native processor lives
 in a separate header so the exact shipped implementation can be host-tested.
@@ -53,20 +53,20 @@ def patch_java(text):
     # leak an eagerly allocated processor or reuse an already-owned pointer.
     methods = '''  /** Creates a descriptor that supplies one fresh native processor per factory. */
   public static AudioFrameProcessor createRnnoiseAudioFrameProcessor() {
-    return PeerConnectionFactory::nativeCreateRnnoiseAudioFrameProcessor;
+    return () -> PeerConnectionFactoryJni.get().makeRnnoiseProcessor();
   }
 
   /** Changes only the native bypass flag; the call's audio graph stays intact. */
   public static void setRnnoiseAudioFrameProcessorEnabled(boolean enabled) {
-    nativeSetRnnoiseAudioFrameProcessorEnabled(enabled);
+    PeerConnectionFactoryJni.get().enableRnnoiseProcessor(enabled);
   }
 
 '''
     text = replace_once(text, '  public void dispose() {\n', methods + '  public void dispose() {\n', 'Java API')
-    anchor = '  private static native void nativeFreeFactory(long factory);'
+    anchor = '    void freeFactory(long factory);'
     return replace_once(text, anchor,
-        '  private static native long nativeCreateRnnoiseAudioFrameProcessor();\n'
-        '  private static native void nativeSetRnnoiseAudioFrameProcessorEnabled(boolean enabled);\n' + anchor,
+        '    long makeRnnoiseProcessor();\n'
+        '    void enableRnnoiseProcessor(boolean enabled);\n' + anchor,
         'JNI declarations')
 
 
@@ -77,11 +77,11 @@ def patch_cc(text):
         '#include "api/audio/audio_frame_processor.h"\n'
         '#include "sdk/android/src/jni/pc/rnnoise_audio_frame_processor.h"\n', 'C++ include')
     anchor = 'static void JNI_PeerConnectionFactory_FreeFactory(JNIEnv*, jlong j_p) {'
-    methods = '''static jlong JNI_PeerConnectionFactory_CreateRnnoiseAudioFrameProcessor(JNIEnv*) {
+    methods = '''static jlong JNI_PeerConnectionFactory_MakeRnnoiseProcessor(JNIEnv*) {
   return reinterpret_cast<jlong>(new RnnoiseAudioFrameProcessor());
 }
 
-static void JNI_PeerConnectionFactory_SetRnnoiseAudioFrameProcessorEnabled(
+static void JNI_PeerConnectionFactory_EnableRnnoiseProcessor(
     JNIEnv*, jboolean enabled) {
   SetRnnoiseEnabled(static_cast<bool>(enabled));
 }

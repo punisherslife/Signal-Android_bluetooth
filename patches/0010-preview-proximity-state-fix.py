@@ -146,12 +146,22 @@ def patch_active_call_manager(text: str) -> str:
     }
 
     @JvmStatic
+    fun supportsHighQualityBluetoothAudio(): Boolean {
+      val manager = activeCallManager?.signalAudioManager
+      return manager != null && manager !is TelecomAudioManager
+    }
+
+    @JvmStatic
     fun isHighQualityBluetoothAudioEnabled(): Boolean {
-      return activeCallManagerLock.withLock {
-        activeCallManager?.signalAudioManager?.isHighQualityBluetoothAudioEnabled() ?: false
-      }
+      return activeCallManager?.signalAudioManager?.isHighQualityBluetoothAudioEnabled() ?: false
     }
 '''
+    # UI reads a snapshot. Never block Compose on a manager handoff/shutdown.
+    for declaration in ("    private var activeCallManager: ActiveCallManager? = null",
+                        "  private var signalAudioManager: SignalAudioManager? = null"):
+        indent = declaration[:len(declaration) - len(declaration.lstrip())]
+        text = replace_once(text, declaration, indent + "@Volatile\n" + declaration,
+                            "publish audio manager identity")
     return replace_once(text, old, new, "ActiveCallManager HQ-state getter")
 
 
@@ -214,8 +224,15 @@ def patch_call_screen(text: str) -> str:
     text = replace_once(text,
         "  val additionalActionsState = remember(\n",
         "  val proximityEnabled = org.thoughtcrime.securesms.dependencies.AppDependencies.signalCallManager.isProximityEnabled\n"
-        "  val additionalActionsState = remember(\n    proximityEnabled,\n",
+        "  val showHqBluetooth = callControlsState.audioOutput == WebRtcAudioOutput.BLUETOOTH_HEADSET &&\n"
+        "    org.thoughtcrime.securesms.service.webrtc.ActiveCallManager.supportsHighQualityBluetoothAudio()\n"
+        "  val additionalActionsState = remember(\n    showHqBluetooth,\n    proximityEnabled,\n",
         "refresh proximity UI when effective sensor state changes")
+    text = replace_once(text,
+        "      displayHighQualityBluetoothToggle = callControlsState.audioOutput == WebRtcAudioOutput.BLUETOOTH_HEADSET,",
+        "      displayHighQualityBluetoothToggle = showHqBluetooth,",
+        "only offer media routing when Signal owns audio")
+
 
     old = '''        val oneToOneSwapEligible = showSelfPreviewInCall &&
           !callControlsState.isGroupCall &&

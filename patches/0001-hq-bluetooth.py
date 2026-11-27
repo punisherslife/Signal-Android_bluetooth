@@ -48,51 +48,24 @@ edit(
     ],
 )
 
-# 2) Shared/legacy audio routing. Telecom is disabled in this fork so the custom
-# routing path owns communication-device selection.
+# 2) Keep Signal’s manager selection; only the full audio managers implement HQ routing.
 edit(
     "app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/SignalAudioManager.kt",
     [
-        ("import org.thoughtcrime.securesms.service.webrtc.AndroidTelecomUtil\n", ""),
         (
             "  protected var selectedAudioDevice: AudioDevice = AudioDevice.NONE\n",
             "  protected var selectedAudioDevice: AudioDevice = AudioDevice.NONE\n  protected var hqBluetoothAudioEnabled = false\n",
         ),
         (
-            """    fun create(context: Context, eventListener: EventListener?, canUseTelecom: Boolean): SignalAudioManager {
-      return if (canUseTelecom && AndroidTelecomUtil.telecomSupported) {
-        TelecomAudioManager(context, eventListener)
-      } else if (Build.VERSION.SDK_INT >= 31) {
-        FullSignalAudioManagerApi31(context, eventListener)
-      } else {
-        FullSignalAudioManager(context, eventListener)
-      }
-    }""",
-            """    fun create(context: Context, eventListener: EventListener?, canUseTelecom: Boolean): SignalAudioManager {
-      return if (Build.VERSION.SDK_INT >= 31) {
-        FullSignalAudioManagerApi31(context, eventListener)
-      } else {
-        FullSignalAudioManager(context, eventListener)
-      }
-    }""",
-        ),
-        (
             "        is AudioManagerCommand.SetUserDevice -> selectAudioDevice(command.recipientId, command.device, command.isId)\n",
-            """        is AudioManagerCommand.SetUserDevice -> {
-          if (hqBluetoothAudioEnabled) {
-            setHighQualityBluetoothAudio(false)
-          }
-          selectAudioDevice(command.recipientId, command.device, command.isId)
-        }
+            """        is AudioManagerCommand.SetUserDevice -> selectAudioDevice(command.recipientId, command.device, command.isId)
         is AudioManagerCommand.SetHighQualityBluetoothAudio -> setHighQualityBluetoothAudio(command.enabled)
 """,
         ),
         (
             "  protected abstract fun selectAudioDevice(recipientId: RecipientId?, device: Int, isId: Boolean)\n",
             """  protected abstract fun selectAudioDevice(recipientId: RecipientId?, device: Int, isId: Boolean)
-  protected open fun setHighQualityBluetoothAudio(enabled: Boolean) {
-    hqBluetoothAudioEnabled = enabled
-  }
+  protected open fun setHighQualityBluetoothAudio(enabled: Boolean) = Unit
 """,
         ),
         (
@@ -115,6 +88,15 @@ edit(
 
   override fun onAudioDeviceUpdated() {
 """,
+        ),
+        (
+            "    userSelectedAudioDevice = actualDevice\n    onAudioDeviceUpdated()",
+            """    userSelectedAudioDevice = actualDevice
+    if (hqBluetoothAudioEnabled) {
+      setHighQualityBluetoothAudio(false)
+    } else {
+      onAudioDeviceUpdated()
+    }""",
         ),
         (
             "    val needBluetoothAudioStart = signalBluetoothManager.state == SignalBluetoothManager.State.AVAILABLE &&\n",
@@ -175,6 +157,17 @@ edit(
 """,
         ),
         (
+            "    updateAudioDeviceState()\n  }\n\n  private fun setSpeakerphoneOn",
+            """    if (hqBluetoothAudioEnabled) {
+      setHighQualityBluetoothAudio(false)
+    } else {
+      updateAudioDeviceState()
+    }
+  }
+
+  private fun setSpeakerphoneOn""",
+        ),
+        (
             """    if (userSelectedAudioDevice != null && availableCommunicationDevices.none { it.id == userSelectedAudioDevice?.id }) {
 """,
             """    if (hqBluetoothAudioEnabled) {
@@ -183,10 +176,6 @@ edit(
       }
 
       if (bluetoothDeviceStillAvailable) {
-        if (androidAudioManager.communicationDevice != null) {
-          androidAudioManager.clearCommunicationDevice()
-          appliedCommunicationDeviceId = null
-        }
         if (requestedMode != AudioManager.MODE_NORMAL) {
           setMode(AudioManager.MODE_NORMAL, "updateAudioDeviceState-hqBluetooth")
         }

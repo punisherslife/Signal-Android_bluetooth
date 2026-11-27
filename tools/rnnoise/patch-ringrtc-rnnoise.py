@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Patch RingRTC Android to install/toggle WebRTC's RNNoise Little processor.
 
-Expected input: RingRTC v2.72.0 source root (or the exact version resolved by
+Expected input: RingRTC v2.75.0 source root (or the exact version resolved by
 Signal, provided the strict anchors below are unchanged).
 
 Design:
