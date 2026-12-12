@@ -550,7 +550,8 @@ private fun BluetoothQualityControl(
   val modern = android.os.Build.VERSION.SDK_INT >= 31
   val deviceType = if (android.os.Build.VERSION.SDK_INT >= 31) currentCallDeviceType() else null
   val classic = deviceType == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-  val bluetooth = classic || deviceType == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+  val bluetooth = classic ||
+    deviceType == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
     deviceType == android.media.AudioDeviceInfo.TYPE_HEARING_AID
 
   if (enabled || (control != null && (classic || (!modern && reported)))) {
