@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: Audited Signal tag (this kit supports v8.37.3)
+        description: Audited Signal tag (this kit supports v8.38.4)
         type: string
         required: true
-        default: v8.37.3
+        default: v8.38.4
+      rebuild_native:
+        description: Force a fresh native build instead of reusing a matching checkpoint
+        type: boolean
+        default: false
       native_archs:
         description: arm64 makes a smaller phone-only build; all builds all four ABIs
         type: choice
@@ -48,7 +52,32 @@ jobs:
       - name: Check proximity route behavior
         shell: bash
         run: python3 tests/test_proximity.py signal
+      - name: Compute native build key
+        id: native_key
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, runpy
+          from pathlib import Path
+          digest = runpy.run_path('tools/optimized-kit/native-handoff.py')['control_hash'](Path('.'))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('digest=' + digest, file=out)
+          PY
+      - name: Restore exact native checkpoint
+        id: native_cache
+        if: inputs.rebuild_native != true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/rnnoise-handoff
+          key: signal-native-v1-${{ inputs.native_archs }}-${{ steps.native_key.outputs.digest }}
+      - name: Check cached sources, architecture, hashes and compiled hooks
+        if: steps.native_cache.outputs.cache-hit == 'true'
+        shell: bash
+        env:
+          NATIVE_ARCHS: ${{ inputs.native_archs }}
+        run: python3 tools/optimized-kit/native-handoff.py verify "$RUNNER_TEMP/rnnoise-handoff" . --source signal --archs "$NATIVE_ARCHS"
       - name: Resolve exact RingRTC dependency and Maven dependencies
+        if: steps.native_cache.outputs.cache-hit != 'true'
         working-directory: signal
         shell: bash
         run: |
@@ -56,32 +85,38 @@ jobs:
           bash gradlew -I ../tools/hq-gain/resolve-ringrtc.init.gradle \
             :Signal-Android:copyHqGainRingRtc --no-configuration-cache --stacktrace
       - name: Install pinned native build dependencies
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           NATIVE_ARCHS: ${{ inputs.native_archs }}
         run: bash tools/rnnoise/build-native.sh deps signal "$RUNNER_TEMP/rnnoise-build" "$NATIVE_ARCHS"
       - name: Sync pinned WebRTC
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           NATIVE_ARCHS: ${{ inputs.native_archs }}
         run: bash tools/rnnoise/build-native.sh sync signal "$RUNNER_TEMP/rnnoise-build" "$NATIVE_ARCHS"
       - name: Apply RNNoise native patches
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           NATIVE_ARCHS: ${{ inputs.native_archs }}
         run: bash tools/rnnoise/build-native.sh patch signal "$RUNNER_TEMP/rnnoise-build" "$NATIVE_ARCHS"
       - name: Test native wrapper and compile actual RNNoise model on host
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           set -euo pipefail
           python3 tests/test_native_processor.py
           bash tools/rnnoise/test-vendored-rnnoise.sh "$RUNNER_TEMP/rnnoise-build/ringrtc/src/webrtc/src/third_party/rnnoise_little"
       - name: Build native AAR and insert gain lifecycle hooks
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           NATIVE_ARCHS: ${{ inputs.native_archs }}
         run: bash tools/rnnoise/build-native.sh build signal "$RUNNER_TEMP/rnnoise-build" "$NATIVE_ARCHS"
       - name: Verify and checkpoint native output
+        if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           NATIVE_ARCHS: ${{ inputs.native_archs }}
@@ -90,6 +125,13 @@ jobs:
           python3 tools/optimized-kit/native-handoff.py create "$RUNNER_TEMP/rnnoise-handoff" . \
             --source signal --ringrtc "$RUNNER_TEMP/rnnoise-build/ringrtc" \
             --webrtc "$RUNNER_TEMP/rnnoise-build/ringrtc/src/webrtc/src" --archs "$NATIVE_ARCHS"
+      - name: Save verified native checkpoint
+        if: steps.native_cache.outputs.cache-hit != 'true' && inputs.rebuild_native != true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/rnnoise-handoff
+          key: signal-native-v1-${{ inputs.native_archs }}-${{ steps.native_key.outputs.digest }}
       - name: Upload native checkpoint before Signal CI
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
