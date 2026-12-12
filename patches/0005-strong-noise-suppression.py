@@ -107,6 +107,11 @@ def patch_popup(text: str) -> str:
       onCheckedChange = onProximitySensorClick
     )
     StrongNoiseSuppressionToggle()
+    CallScreenMenuOption(
+      imageVector = ImageVector.vectorResource(R.drawable.symbol_switch_24),
+      title = stringResource(R.string.CallOverflowPopupWindow__refresh_audio),
+      onClick = { HqCallGainBridge.refresh() }
+    )
 '''
     text = replace_once(text, old_proximity, new_proximity, "proximity menu block")
 
@@ -141,10 +146,12 @@ def patch_signal_call_manager(text: str) -> str:
         die("SignalCallManager.java already appears to contain patch 0005")
 
     old_assignment = '''    this.callManager = callManager;
+    stopwatch.split("call-manager");
 
     this.serviceState = new WebRtcServiceState(new IdleActionProcessor(new WebRtcInteractor(this.context,
 '''
     new_assignment = '''    this.callManager = callManager;
+    stopwatch.split("call-manager");
 
     if (this.callManager != null) {
       boolean strongNoiseSuppressionEnabled = StrongNoiseSuppressionPreference.isEnabled();

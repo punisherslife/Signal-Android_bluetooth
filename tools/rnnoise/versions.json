@@ -1,10 +1,10 @@
 {
-  "signal_tag": "v8.37.3",
-  "signal_commit": "2dd57038758b7630c028dcfd5eaf4e27acc0b11a",
-  "ringrtc_version": "2.75.0",
-  "ringrtc_commit": "1c386d798525564b273bc300d84088de567b8b3f",
-  "webrtc_tag": "8037e",
-  "webrtc_commit": "f29962d30574cb19d4076f6e2a7d3dc5674061a5",
+  "signal_tag": "v8.38.4",
+  "signal_commit": "0f4442a88e5e1c8dc1f437bd44554e27ebc3307a",
+  "ringrtc_version": "2.77.0",
+  "ringrtc_commit": "c7bb55a71a65e1711b7c76c31ec31c6f69ae96e3",
+  "webrtc_tag": "8037h",
+  "webrtc_commit": "f2db8554511feb807770f774df97ec6c4b1698c8",
   "rnnoise_commit": "70f1d256acd4b34a572f999a05c87bf00b67730d",
   "model_sha256": "0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37"
 }

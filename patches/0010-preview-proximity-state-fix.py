@@ -418,6 +418,191 @@ patched_mediator = patch_compose_mediator(read(COMPOSE_MEDIATOR))
 patched_call_screen = patch_call_screen(read(CALL_SCREEN))
 patched_remote_pip = patch_remote_renderer(read(REMOTE_PIP))
 
+# Call audio revision 2. Resolve every anchor before writing any file.
+CONTROLS = ROOT / "app/src/main/java/org/thoughtcrime/securesms/components/webrtc/v2/CallControls.kt"
+NOTICE = ROOT / "app/src/main/java/org/thoughtcrime/securesms/components/webrtc/v2/CallControlsChange.kt"
+MENU = ROOT / "app/src/main/java/org/thoughtcrime/securesms/components/webrtc/v2/AdditionalActionsPopup.kt"
+API31 = ROOT / "app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/FullSignalAudioManagerApi31.kt"
+STRINGS = ROOT / "app/src/main/res/values/strings.xml"
+
+controls = replace_once(read(CONTROLS), "  modifier: Modifier = Modifier\n",
+                        "  modifier: Modifier = Modifier,\n  onAudioRefresh: () -> Unit = {}\n", "refresh callback")
+controls = replace_once(controls, "        ToggleMicButton(\n", """        val lastMute = remember(callScreenControlsListener, hasRecordAudioPermission) {
+          androidx.compose.runtime.mutableLongStateOf(-1L)
+        }
+        ToggleMicButton(
+""", "gesture lifetime")
+controls = replace_once(controls, "          onChange = callScreenControlsListener::onMicChanged", """          onChange = { enabled ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            val mutedAt = lastMute.longValue
+            lastMute.longValue = if (!enabled && hasRecordAudioPermission) now else -1L
+            callScreenControlsListener.onMicChanged(enabled)
+            if (enabled && hasRecordAudioPermission && mutedAt >= 0L && now - mutedAt in 1L..700L) {
+              onAudioRefresh()
+            }
+          }""", "local mute then unmute only")
+
+notice = replace_once(read(NOTICE), """  Row(
+    horizontalArrangement = spacedBy(8.dp),""", """  CallStateUpdatePopup(callControlsChange.iconRes, callControlsChange.stringRes, modifier)
+}
+
+@Composable
+fun CallStateUpdatePopup(
+  @DrawableRes iconRes: Int?,
+  @StringRes stringRes: Int,
+  modifier: Modifier = Modifier
+) {
+  Row(
+    horizontalArrangement = spacedBy(8.dp),""", "reuse Signal popup")
+notice = notice.replace("if (callControlsChange.iconRes != null)", "if (iconRes != null)").replace("id = callControlsChange.", "id = ")
+patched_call_screen = replace_once(patched_call_screen, "  val additionalActionsPopupState = ", """  var refreshingAudio by remember(callScreenController) { mutableStateOf(false) }
+  if (refreshingAudio) {
+    LaunchedEffect(Unit) {
+      delay(2.seconds)
+      refreshingAudio = false
+    }
+  }
+
+  val additionalActionsPopupState = """, "notice lifetime")
+patched_call_screen = replace_once(patched_call_screen, "              audioOutputPickerController = callScreenController.audioOutputPickerController,", """              audioOutputPickerController = callScreenController.audioOutputPickerController,
+              onAudioRefresh = {
+                if (callControlsState.displayEndCallButton && !refreshingAudio) {
+                  org.thoughtcrime.securesms.webrtc.audio.HqCallGainBridge.refresh()
+                  refreshingAudio = true
+                }
+              },""", "gesture refresh")
+patched_call_screen = replace_once(patched_call_screen, """        AnimatedCallStateUpdate(
+          callControlsChange = callScreenState.callControlsChange,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 20.dp)
+        )""", """        androidx.compose.foundation.layout.Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 20.dp)
+        ) {
+          if (refreshingAudio) {
+            CallStateUpdatePopup(
+              iconRes = R.drawable.symbol_switch_24,
+              stringRes = R.string.CallOverflowPopupWindow__refreshing_audio,
+              modifier = Modifier.padding(bottom = 8.dp)
+            )
+          }
+          AnimatedCallStateUpdate(callControlsChange = callScreenState.callControlsChange)
+        }""", "stack status above normal mute message")
+strings = replace_once(read(STRINGS), '    <string name="CallOverflowPopupWindow__refresh_audio">', '''    <string name="CallOverflowPopupWindow__refreshing_audio">Refreshing call audio…</string>
+    <string name="CallOverflowPopupWindow__hq_system">High quality Bluetooth audio is unavailable on system-managed calls.</string>
+    <string name="CallOverflowPopupWindow__hq_route">High quality Bluetooth audio requires an active classic Bluetooth call route.</string>
+    <string name="CallOverflowPopupWindow__refresh_audio">''', "audio notices")
+
+# Only publish booleans. A Compose observer must not retain a call manager or a device.
+patched_audio = replace_once(patched_audio, "  protected var hqBluetoothAudioEnabled = false\n", """  protected var hqBluetoothAudioEnabled = false
+    set(value) {
+      field = value
+      hqState.value = value
+    }
+
+  private val hqState = kotlinx.coroutines.flow.MutableStateFlow(false)
+  val hqEnabledState: kotlinx.coroutines.flow.StateFlow<Boolean> = hqState
+""", "publish confirmed HQ state")
+for indent in ("          ", "      "):
+    stop_route = indent + "HqCallGainBridge.setRoute(context, AudioDevice.NONE)\n"
+    patched_audio = replace_once(patched_audio, "\n" + stop_route, "\n" + indent + "hqBluetoothAudioEnabled = false\n" + stop_route, "clear HQ at call end")
+patched_active = replace_once(patched_active, """    @JvmStatic
+    fun supportsHighQualityBluetoothAudio(): Boolean {
+      val manager = activeCallManager?.signalAudioManager
+      return manager != null && manager !is TelecomAudioManager
+    }""", """    private val currentHq = kotlinx.coroutines.flow.MutableStateFlow<kotlinx.coroutines.flow.StateFlow<Boolean>?>(null)
+    val hqControl: kotlinx.coroutines.flow.StateFlow<kotlinx.coroutines.flow.StateFlow<Boolean>?> = currentHq""", "live manager support")
+patched_active = replace_once(patched_active, "  private var signalAudioManager: SignalAudioManager? = null\n", """  private var signalAudioManager: SignalAudioManager? = null
+    set(value) {
+      field = value
+      currentHq.value = if (value is TelecomAudioManager) null else value?.hqEnabledState
+    }
+
+""", "manager lifecycle")
+patched_call_screen = replace_once(patched_call_screen, """  val showHqBluetooth = callControlsState.audioOutput == WebRtcAudioOutput.BLUETOOTH_HEADSET &&
+    org.thoughtcrime.securesms.service.webrtc.ActiveCallManager.supportsHighQualityBluetoothAudio()""", """  val showHqBluetooth = callControlsState.audioOutput == WebRtcAudioOutput.BLUETOOTH_HEADSET""", "let the popup resolve live support")
+api31 = replace_once(read(API31), "      val bluetoothDevice = (userSelectedAudioDevice ?: androidAudioManager.communicationDevice)", "      val bluetoothDevice = androidAudioManager.communicationDevice", "recheck actual route on enable")
+menu = replace_once(read(MENU), """    if (displayHighQualityBluetoothToggle) {
+      CallScreenMenuToggle(
+        title = stringResource(R.string.CallOverflowPopupWindow__high_quality_bluetooth_audio),
+        checked = isHighQualityBluetoothAudioEnabled,
+        onCheckedChange = onHighQualityBluetoothAudioClick
+      )
+    }""", """    BluetoothQualityControl(
+      reportedBluetooth = displayHighQualityBluetoothToggle,
+      previousHq = isHighQualityBluetoothAudioEnabled,
+      onChange = onHighQualityBluetoothAudioClick
+    )""", "independent Bluetooth checks")
+marker = "@Composable\nprivate fun HqCallGainSlider()"
+menu = replace_once(menu, marker, """@Composable
+private fun BluetoothQualityControl(
+  reportedBluetooth: Boolean,
+  previousHq: Boolean,
+  onChange: (Boolean) -> Unit
+) {
+  val control by org.thoughtcrime.securesms.service.webrtc.ActiveCallManager.hqControl.collectAsState()
+  val route by HqCallGainBridge.route.collectAsState()
+  val enabled = control?.collectAsState()?.value == true
+  val reported = reportedBluetooth || route == org.thoughtcrime.securesms.webrtc.audio.SignalAudioManager.AudioDevice.BLUETOOTH
+  val modern = android.os.Build.VERSION.SDK_INT >= 31
+  val deviceType = if (android.os.Build.VERSION.SDK_INT >= 31) currentCallDeviceType() else null
+  val classic = deviceType == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+  val bluetooth = classic || deviceType == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+    deviceType == android.media.AudioDeviceInfo.TYPE_HEARING_AID
+
+  if (enabled || (control != null && (classic || (!modern && reported)))) {
+    CallScreenMenuToggle(
+      title = stringResource(R.string.CallOverflowPopupWindow__high_quality_bluetooth_audio),
+      checked = enabled,
+      onCheckedChange = onChange
+    )
+  } else if (reported || bluetooth || (previousHq && control == null)) {
+    val reason = if (control == null) R.string.CallOverflowPopupWindow__hq_system else R.string.CallOverflowPopupWindow__hq_route
+    Text(
+      text = stringResource(reason),
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+  }
+}
+
+@androidx.annotation.RequiresApi(31)
+@Composable
+private fun currentCallDeviceType(): Int? {
+  val context = LocalContext.current
+  val manager = remember(context) { context.getSystemService(android.media.AudioManager::class.java) }
+  var type by remember(manager) { mutableStateOf<Int?>(null) }
+  androidx.compose.runtime.DisposableEffect(manager) {
+    val listener = android.media.AudioManager.OnCommunicationDeviceChangedListener { device ->
+      type = device?.type
+    }
+    var registered = false
+    try {
+      if (manager != null) {
+        manager.addOnCommunicationDeviceChangedListener(context.mainExecutor, listener)
+        registered = true
+        type = manager.communicationDevice?.type
+      }
+    } catch (_: SecurityException) {
+      type = null
+    }
+    onDispose {
+      if (registered) manager?.removeOnCommunicationDeviceChangedListener(listener)
+    }
+  }
+  return type
+}
+
+""" + marker, "popup-scoped device listener")
+
+write(CONTROLS, controls)
+write(NOTICE, notice)
+write(STRINGS, strings)
+write(API31, api31)
+write(MENU, menu)
 write(LOCK_MANAGER, patched_lock)
 write(SIGNAL_CALL_MANAGER, patched_manager)
 write(SIGNAL_AUDIO_MANAGER, patched_audio)

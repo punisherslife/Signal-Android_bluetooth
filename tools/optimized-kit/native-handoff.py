@@ -27,7 +27,8 @@ def sha256(path):
 def control_hash(root):
     h = hashlib.sha256()
     files = []
-    for name in ('patches', 'tools', '.github/actions'):
+    # Kotlin/Java app patches run on every checkout and are not inputs to the AAR.
+    for name in ('tests', 'tools', '.github/actions'):
         files += [p for p in (root / name).rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc']
     files += list((root / '.github/workflows').glob('hq-gain10-rnnoise-little-resilient-4job.yml'))
     for p in sorted(files):
@@ -118,6 +119,8 @@ def main():
         (directory / 'provenance.json').write_text(json.dumps(meta, indent=2) + '\n')
         (directory / 'SHA256SUMS.json').write_text(json.dumps({n: sha256(directory / n) for n in FILES}, indent=2) + '\n')
     meta = verify(directory, kit, args.source)
+    if args.archs and meta['archs'] != args.archs:
+        raise ValueError('Native checkpoint architecture mismatch')
     if args.command == 'install':
         if args.source is None:
             parser.error('install requires --source')

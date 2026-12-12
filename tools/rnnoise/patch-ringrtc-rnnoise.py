@@ -58,6 +58,14 @@ controller = '''  /**
    * The processor is already installed in each factory. This changes only a
    * process-local atomic bypass flag in WebRTC; no ADM/APM/factory is rebuilt.
    */
+  public static void setFallbackCallVolume(int percent) {
+    PeerConnectionFactory.setFallbackCallVolume(percent);
+  }
+
+  public static void refreshCallProcessing() {
+    PeerConnectionFactory.refreshCallProcessing();
+  }
+
   public synchronized boolean setStrongNoiseSuppressionEnabled(boolean enabled) {
     checkCallManagerExists();
     PeerConnectionFactory.setRnnoiseAudioFrameProcessorEnabled(enabled);

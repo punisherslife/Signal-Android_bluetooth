@@ -88,6 +88,9 @@ def patch_popup(text: str) -> str:
     text = add_imports(
         text,
         [
+            "androidx.compose.foundation.rememberScrollState",
+            "androidx.compose.foundation.verticalScroll",
+            "androidx.compose.runtime.collectAsState",
             "androidx.compose.material3.Slider",
             "androidx.compose.runtime.getValue",
             "androidx.compose.runtime.mutableIntStateOf",
@@ -118,10 +121,8 @@ def patch_popup(text: str) -> str:
         checked = isHighQualityBluetoothAudioEnabled,
         onCheckedChange = onHighQualityBluetoothAudioClick
       )
-      if (isHighQualityBluetoothAudioEnabled) {
-        HqCallGainSlider()
-      }
     }
+    HqCallGainSlider()
     CallScreenMenuToggle(
       title = stringResource(R.string.CallOverflowPopupWindow__proximity_sensor),
       checked = isProximitySensorEnabled,
@@ -130,14 +131,24 @@ def patch_popup(text: str) -> str:
 '''
     text = replace_once(text, old_hq_block, new_hq_block, "HQ/proximity menu block")
 
+    text = replace_once(text, "      .width(IntrinsicSize.Max)\n",
+                        "      .width(IntrinsicSize.Max)\n      .verticalScroll(rememberScrollState())\n",
+                        "keep long call menu accessible")
     marker = "@Composable\nprivate fun CallScreenMenuToggle(\n"
     slider = '''@Composable
 private fun HqCallGainSlider() {
   val context = LocalContext.current
-  var gainPercent by remember(context) {
-    mutableIntStateOf(HqCallGainBridge.getSavedGainPercent(context))
+  val route by HqCallGainBridge.route.collectAsState()
+  val output = route ?: return
+  var gainPercent by remember(context, output) {
+    mutableIntStateOf(HqCallGainBridge.getSavedGainPercent(context, output))
   }
 
+  Text(
+    text = stringResource(R.string.CallOverflowPopupWindow__call_volume),
+    style = MaterialTheme.typography.bodyMedium,
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+  )
   Row(
     horizontalArrangement = spacedBy(12.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -151,11 +162,11 @@ private fun HqCallGainSlider() {
         val snapped = ((value / 5f).roundToInt() * 5).coerceIn(0, 200)
         if (snapped != gainPercent) {
           gainPercent = snapped
-          HqCallGainBridge.previewGainPercent(snapped)
+          HqCallGainBridge.previewGainPercent(output, snapped)
         }
       },
       onValueChangeFinished = {
-        HqCallGainBridge.saveGainPercent(context, gainPercent)
+        HqCallGainBridge.saveGainPercent(context, output, gainPercent)
       },
       valueRange = 0f..200f,
       steps = 39,
@@ -174,78 +185,6 @@ private fun CallScreenMenuToggle(
 '''
     text = replace_once(text, marker, slider, "CallScreenMenuToggle insertion point")
     return text
-
-
-def inject_hq_assignments(
-    text: str,
-    *,
-    label: str,
-    expected: dict[str, int],
-) -> str:
-    if "HqCallGainBridge.setHqEnabled" in text:
-        die(f"{label} already appears to contain the gain experiment")
-
-    out: list[str] = []
-    counts = {key: 0 for key in expected}
-    for line in text.splitlines():
-        out.append(line)
-        stripped = line.strip()
-        match = re.fullmatch(r"hqBluetoothAudioEnabled\s*=\s*(enabled|true|false)", stripped)
-        if match:
-            value = match.group(1)
-            if value not in expected:
-                die(f"{label}: unexpected HQ assignment value {value!r}")
-            indent = re.match(r"\s*", line).group(0)
-            out.append(f"{indent}HqCallGainBridge.setHqEnabled(context, {value})")
-            counts[value] += 1
-
-    if counts != expected:
-        die(f"{label}: unexpected HQ assignment shape; expected {expected}, found {counts}")
-    return "\n".join(out) + "\n"
-
-
-def patch_audio(text: str) -> str:
-    if "hqBluetoothAudioEnabled" not in text:
-        die("SignalAudioManager.kt is missing the final v9+ hqBluetoothAudioEnabled property")
-
-    # Exact shape produced by the uploaded production 0001 patch:
-    # Only the legacy full manager assigns 'enabled'; the Telecom base is a no-op.
-    text = inject_hq_assignments(
-        text,
-        label="SignalAudioManager.kt",
-        expected={"enabled": 1},
-    )
-
-    old_stop = "        is AudioManagerCommand.Stop -> stop(command.playDisconnect)\n"
-    new_stop = '''        is AudioManagerCommand.Stop -> {
-          HqCallGainBridge.setHqEnabled(context, false)
-          stop(command.playDisconnect)
-        }
-'''
-    text = replace_once(text, old_stop, new_stop, "AudioManagerCommand.Stop")
-
-    old_shutdown = '''  fun shutdown(onComplete: (() -> Unit)? = null) {
-    val posted = handler.post {
-'''
-    new_shutdown = '''  fun shutdown(onComplete: (() -> Unit)? = null) {
-    HqCallGainBridge.setHqEnabled(context, false)
-    val posted = handler.post {
-'''
-    text = replace_once(text, old_shutdown, new_shutdown, "SignalAudioManager.shutdown")
-    return text
-
-
-def patch_audio31(text: str) -> str:
-    if "hqBluetoothAudioEnabled" not in text or "highQualityBluetoothDeviceId" not in text:
-        die("FullSignalAudioManagerApi31.kt does not look like production patch 0001 was applied")
-
-    # Exact shape produced by the uploaded production 0001 patch:
-    # enable path = true; explicit disable + disappeared-device fallback = false twice.
-    return inject_hq_assignments(
-        text,
-        label="FullSignalAudioManagerApi31.kt",
-        expected={"true": 1, "false": 2},
-    )
 
 
 BRIDGE_SOURCE = r'''/*
@@ -443,14 +382,23 @@ if BRIDGE.exists():
 # Validate every source transformation before writing anything. If any strict
 # anchor changed upstream, this leaves the checkout untouched.
 patched_popup = patch_popup(read(POPUP))
-patched_audio = patch_audio(read(AUDIO))
-patched_audio31 = patch_audio31(read(AUDIO31))
-
+manager = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/SignalCallManager.java"
+anchor = "    process((s, p) -> p.handleAudioDeviceChanged(s, activeDevice, availableDevices));"
+updated = replace_once(read(manager), anchor,
+    "    org.thoughtcrime.securesms.webrtc.audio.HqCallGainBridge.setRoute(context, activeDevice);\n" + anchor,
+    "shared Telecom and full manager route")
+strings = ROOT / "app/src/main/res/values/strings.xml"
+labels = replace_once(read(strings), "</resources>", """    <string name="CallOverflowPopupWindow__call_volume">Call volume</string>
+    <string name="CallOverflowPopupWindow__refresh_audio">Refresh call audio</string>
+</resources>""", "call audio labels")
+audio = replace_once(read(AUDIO), "        is AudioManagerCommand.Stop -> stop(command.playDisconnect)",
+    """        is AudioManagerCommand.Stop -> {
+          HqCallGainBridge.setRoute(context, AudioDevice.NONE)
+          stop(command.playDisconnect)
+        }""", "reset on stop")
+audio = replace_once(audio, "      stop(false)\n", "      HqCallGainBridge.setRoute(context, AudioDevice.NONE)\n      stop(false)\n", "reset on shutdown")
 write(POPUP, patched_popup)
-write(AUDIO, patched_audio)
-write(AUDIO31, patched_audio31)
+write(manager, updated)
+write(strings, labels)
+write(AUDIO, audio)
 write(BRIDGE, BRIDGE_SOURCE)
-
-print("0004-hq-call-gain: added 0-200% / 5% slider below HQ Bluetooth")
-print("0004-hq-call-gain: wired HQ lifecycle to lightweight per-track gain controller")
-print("0004-hq-call-gain: added HqCallGainBridge.kt (no PCM processing loop)")

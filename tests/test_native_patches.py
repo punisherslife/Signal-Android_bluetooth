@@ -15,7 +15,7 @@ import tempfile
 KIT=Path(__file__).resolve().parents[1]
 if len(sys.argv)!=3:raise SystemExit(__doc__)
 WEBRTC,RINGRTC=map(Path,sys.argv[1:])
-FILES=('sdk/android/api/org/webrtc/PeerConnectionFactory.java',
+FILES=('api/audio/audio_frame.h', 'audio/audio_transport_impl.cc', 'sdk/android/api/org/webrtc/PeerConnectionFactory.java',
        'sdk/android/api/org/webrtc/AudioFrameProcessor.java',
        'sdk/android/src/jni/pc/peer_connection_factory.cc','sdk/android/BUILD.gn')
 patch=KIT/'tools/rnnoise/patch-webrtc-rnnoise.py'

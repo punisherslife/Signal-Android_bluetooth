@@ -7,7 +7,7 @@ from pathlib import Path
 
 BASE = 'app/src/main/java/org/thoughtcrime/securesms/'
 CHECKS = {
- 'webrtc/audio/SignalAudioManager.kt': ['hqBluetoothAudioEnabled', 'HqCallGainBridge.setHqEnabled'],
+ 'webrtc/audio/SignalAudioManager.kt': ['hqBluetoothAudioEnabled', 'HqCallGainBridge.setRoute'],
  'webrtc/audio/HqCallGainBridge.kt': ['private const val MAX_BOOST_DB = 10f', 'gainAboveUnityDb',
      'fun registerAudioTrack(track: AudioTrack)', 'fun unregisterAudioTrack(track: AudioTrack)'],
  'service/webrtc/StrongNoiseSuppressionPreference.kt': ['object StrongNoiseSuppressionPreference'],

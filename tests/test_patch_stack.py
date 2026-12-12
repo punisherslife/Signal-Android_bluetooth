@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise patch composition and rollback on files from the real pinned source.
 
-Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.37.3
+Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.38.4
 Only the patch-target files are copied. The supplied checkout is never edited.
 """
 import ast
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as t:
     apply(root)
     subprocess.run(['bash',str(KIT/'tools/optimized-kit/validate-signal-shape.sh'),str(root),'--rnnoise'],check=True)
     audio=(root/'app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/SignalAudioManager.kt').read_text()
-    assert 'HqCallGainBridge.setHqEnabled(context, enabled)' in audio
+    assert 'HqCallGainBridge.setRoute(context, AudioDevice.NONE)' in audio
     # Preserve upstream's manager selection: Telecom calls must never be silently
     # handed to the full manager with a conflicting routing owner.
     assert 'return if (usesTelecom) {\n        TelecomAudioManager(context, eventListener)' in audio

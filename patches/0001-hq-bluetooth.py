@@ -256,26 +256,26 @@ edit(
         ),
         (
             """      displayScreenShareToggle = state.displayScreenShareToggle,
-      onScreenShareClick = state.listener::onScreenShareClick
+      onScreenShareClick = state.listener::onScreenShareClick,
 """,
             """      displayScreenShareToggle = state.displayScreenShareToggle,
       onScreenShareClick = state.listener::onScreenShareClick,
       displayHighQualityBluetoothToggle = state.displayHighQualityBluetoothToggle,
       isHighQualityBluetoothAudioEnabled = state.isHighQualityBluetoothAudioEnabled,
-      onHighQualityBluetoothAudioClick = state.listener::onHighQualityBluetoothAudioClick
+      onHighQualityBluetoothAudioClick = state.listener::onHighQualityBluetoothAudioClick,
 """,
         ),
         (
             """  isScreenSharing: Boolean = false,
   displayScreenShareToggle: Boolean = false,
-  onScreenShareClick: (Boolean) -> Unit = {}
+  onScreenShareClick: (Boolean) -> Unit = {},
 """,
             """  isScreenSharing: Boolean = false,
   displayScreenShareToggle: Boolean = false,
   onScreenShareClick: (Boolean) -> Unit = {},
   displayHighQualityBluetoothToggle: Boolean = false,
   isHighQualityBluetoothAudioEnabled: Boolean = false,
-  onHighQualityBluetoothAudioClick: (Boolean) -> Unit = {}
+  onHighQualityBluetoothAudioClick: (Boolean) -> Unit = {},
 """,
         ),
         (

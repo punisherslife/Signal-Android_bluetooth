@@ -258,25 +258,25 @@ edit(
         (
             """      displayHighQualityBluetoothToggle = state.displayHighQualityBluetoothToggle,
       isHighQualityBluetoothAudioEnabled = state.isHighQualityBluetoothAudioEnabled,
-      onHighQualityBluetoothAudioClick = state.listener::onHighQualityBluetoothAudioClick
+      onHighQualityBluetoothAudioClick = state.listener::onHighQualityBluetoothAudioClick,
 """,
             """      displayHighQualityBluetoothToggle = state.displayHighQualityBluetoothToggle,
       isHighQualityBluetoothAudioEnabled = state.isHighQualityBluetoothAudioEnabled,
       onHighQualityBluetoothAudioClick = state.listener::onHighQualityBluetoothAudioClick,
       isProximitySensorEnabled = state.isProximitySensorEnabled,
-      onProximitySensorClick = state.listener::onProximitySensorClick
+      onProximitySensorClick = state.listener::onProximitySensorClick,
 """,
         ),
         (
             """  displayHighQualityBluetoothToggle: Boolean = false,
   isHighQualityBluetoothAudioEnabled: Boolean = false,
-  onHighQualityBluetoothAudioClick: (Boolean) -> Unit = {}
+  onHighQualityBluetoothAudioClick: (Boolean) -> Unit = {},
 """,
             """  displayHighQualityBluetoothToggle: Boolean = false,
   isHighQualityBluetoothAudioEnabled: Boolean = false,
   onHighQualityBluetoothAudioClick: (Boolean) -> Unit = {},
   isProximitySensorEnabled: Boolean = false,
-  onProximitySensorClick: (Boolean) -> Unit = {}
+  onProximitySensorClick: (Boolean) -> Unit = {},
 """,
         ),
         (

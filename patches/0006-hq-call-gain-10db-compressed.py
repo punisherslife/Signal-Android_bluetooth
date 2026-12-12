@@ -65,7 +65,10 @@ package org.thoughtcrime.securesms.webrtc.audio
 import android.content.Context
 import android.media.AudioTrack
 import android.media.audiofx.LoudnessEnhancer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.signal.core.util.logging.Log
+import org.signal.ringrtc.CallManager
 
 /**
  * Process-local controller for the HQ Bluetooth receive-gain experiment.
@@ -93,50 +96,71 @@ object HqCallGainBridge {
 
   private val lock = Any()
 
-  private var hqEnabled = false
+  private val activeRoute = MutableStateFlow<SignalAudioManager.AudioDevice?>(null)
+  val route = activeRoute.asStateFlow()
+
   private var desiredGainPercent = DEFAULT_GAIN_PERCENT
   private var currentTrack: AudioTrack? = null
   private var enhancer: LoudnessEnhancer? = null
   private var enhancerSessionId = -1
   private var failedEnhancerSessionId = -1
 
-  @JvmStatic
-  fun getSavedGainPercent(context: Context): Int {
+  private fun key(output: SignalAudioManager.AudioDevice): String {
+    return when (output) {
+      SignalAudioManager.AudioDevice.BLUETOOTH -> PREF_GAIN_PERCENT
+      SignalAudioManager.AudioDevice.WIRED_HEADSET -> "wired_gain"
+      SignalAudioManager.AudioDevice.SPEAKER_PHONE -> "speaker_gain"
+      else -> error("Unsupported volume route")
+    }
+  }
+
+  fun getSavedGainPercent(context: Context, output: SignalAudioManager.AudioDevice): Int {
     val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      .getInt(PREF_GAIN_PERCENT, DEFAULT_GAIN_PERCENT)
+      .getInt(key(output), DEFAULT_GAIN_PERCENT)
     return snap(stored)
   }
 
   @JvmStatic
-  fun setHqEnabled(context: Context, enabled: Boolean) {
+  fun setRoute(context: Context, device: SignalAudioManager.AudioDevice) {
+    val output = when (device) {
+      SignalAudioManager.AudioDevice.EARPIECE, SignalAudioManager.AudioDevice.NONE -> null
+      else -> device
+    }
     synchronized(lock) {
-      if (hqEnabled == enabled) return
-      hqEnabled = enabled
-      desiredGainPercent = if (enabled) getSavedGainPercent(context) else DEFAULT_GAIN_PERCENT
+      if (activeRoute.value == output) return
+      desiredGainPercent = output?.let { getSavedGainPercent(context, it) } ?: DEFAULT_GAIN_PERCENT
+      activeRoute.value = output
       applyGainLocked()
     }
   }
 
-  @JvmStatic
-  fun previewGainPercent(percent: Int) {
+  fun previewGainPercent(output: SignalAudioManager.AudioDevice, percent: Int) {
     synchronized(lock) {
+      if (activeRoute.value != output) return
       val snapped = snap(percent)
       if (desiredGainPercent == snapped) return
       desiredGainPercent = snapped
-      if (hqEnabled) {
-        applyGainLocked()
-      }
+      applyGainLocked()
     }
   }
 
-  @JvmStatic
-  fun saveGainPercent(context: Context, percent: Int) {
-    val snapped = snap(percent)
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      .edit()
-      .putInt(PREF_GAIN_PERCENT, snapped)
-      .apply()
-    previewGainPercent(snapped)
+  fun saveGainPercent(context: Context, output: SignalAudioManager.AudioDevice, percent: Int) {
+    synchronized(lock) {
+      if (activeRoute.value != output) return
+      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putInt(key(output), snap(percent))
+        .apply()
+    }
+  }
+
+  fun refresh() {
+    synchronized(lock) {
+      releaseEnhancerLocked()
+      failedEnhancerSessionId = -1
+      applyGainLocked()
+      CallManager.refreshCallProcessing()
+    }
   }
 
   /** Called by the tiny RingRTC/WebRTC bytecode hook immediately before AudioTrack.play(). */
@@ -160,13 +184,16 @@ object HqCallGainBridge {
         resetCurrentTrackLocked()
         currentTrack = null
         failedEnhancerSessionId = -1
+        applyGainLocked()
       }
     }
   }
 
   private fun applyGainLocked() {
-    val track = currentTrack ?: return
-    val percent = if (hqEnabled) desiredGainPercent else DEFAULT_GAIN_PERCENT
+    val percent = desiredGainPercent
+    val track = currentTrack
+    CallManager.setFallbackCallVolume(if (track == null) percent else DEFAULT_GAIN_PERCENT)
+    if (track == null) return
 
     if (percent <= DEFAULT_GAIN_PERCENT) {
       releaseEnhancerLocked()
