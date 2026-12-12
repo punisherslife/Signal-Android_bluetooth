@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install RNNoise into the verified WebRTC 8037e Android source layout.
+"""Install RNNoise into the verified WebRTC 8037h Android source layout.
 
 Strict transformations are computed before writes. The native processor lives
 in a separate header so the exact shipped implementation can be host-tested.
@@ -176,20 +176,19 @@ def patch_transport(text):
     return replace_once(text, anchor, """  // Only for playout backends without a registered Java AudioTrack.
   const float gain = g_call_playout_gain.load(std::memory_order_relaxed);
   if (gain != 1.f) {
-    auto* samples = static_cast<int16_t*>(audioSamples);
-    for (size_t i = 0; i < nSamples * nChannels; ++i) {
-      float x = samples[i] * gain;
+    for (int16_t& sample : resampled) {
+      float x = sample * gain;
       if (gain > 1.f) {
         const float magnitude = x < 0.f ? -x : x;
         if (magnitude > 24576.f) {
           const float over = magnitude - 24576.f;
           const float limited = 24576.f + 8191.f * over / (8191.f + over);
           // Never make an existing peak quieter when the user requests boost.
-          x = x < 0.f ? std::min<float>(samples[i], -limited)
-                      : std::max<float>(samples[i], limited);
+          x = x < 0.f ? std::min<float>(sample, -limited)
+                      : std::max<float>(sample, limited);
         }
       }
-      samples[i] = static_cast<int16_t>(x);
+      sample = static_cast<int16_t>(x);
     }
   }
 """ + anchor, 'fallback playout volume')
