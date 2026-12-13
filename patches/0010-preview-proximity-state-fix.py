@@ -514,8 +514,6 @@ patched_call_screen = replace_once(patched_call_screen, """        AnimatedCallS
           AnimatedCallStateUpdate(callControlsChange = callScreenState.callControlsChange)
         }""", "stack status above normal mute message")
 strings = replace_once(read(STRINGS), '</resources>', '''    <string name="CallOverflowPopupWindow__refreshing_audio">Refreshing call audio…</string>
-    <string name="CallOverflowPopupWindow__hq_system">High quality Bluetooth audio is unavailable on system-managed calls.</string>
-    <string name="CallOverflowPopupWindow__hq_route">High quality Bluetooth audio requires an active classic Bluetooth call route.</string>
 </resources>''', "audio notices")
 
 # Only publish booleans. A Compose observer must not retain a call manager or a device.
@@ -555,39 +553,29 @@ menu = replace_once(read(MENU), """    if (displayHighQualityBluetoothToggle) {
       )
     }""", """    BluetoothQualityControl(
       reportedBluetooth = displayHighQualityBluetoothToggle,
-      previousHq = isHighQualityBluetoothAudioEnabled,
       onChange = onHighQualityBluetoothAudioClick
     )""", "independent Bluetooth checks")
+menu = replace_once(menu, "      isHighQualityBluetoothAudioEnabled = state.isHighQualityBluetoothAudioEnabled,\n", "", "drop cached HQ menu value")
+menu = replace_once(menu, "  isHighQualityBluetoothAudioEnabled: Boolean = false,\n", "", "drop cached HQ parameter")
 marker = "@Composable\nprivate fun HqCallGainSlider()"
 menu = replace_once(menu, marker, """@Composable
 private fun BluetoothQualityControl(
   reportedBluetooth: Boolean,
-  previousHq: Boolean,
   onChange: (Boolean) -> Unit
 ) {
   val control by org.thoughtcrime.securesms.service.webrtc.ActiveCallManager.hqControl.collectAsState()
+  val confirmed = control ?: return
+  val enabled by confirmed.collectAsState()
   val route by HqCallGainBridge.route.collectAsState()
-  val enabled = control?.collectAsState()?.value == true
   val reported = reportedBluetooth || route == org.thoughtcrime.securesms.webrtc.audio.SignalAudioManager.AudioDevice.BLUETOOTH
   val modern = android.os.Build.VERSION.SDK_INT >= 31
   val deviceType = if (android.os.Build.VERSION.SDK_INT >= 31) currentCallDeviceType() else null
   val classic = deviceType == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-  val bluetooth = classic ||
-    deviceType == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
-    deviceType == android.media.AudioDeviceInfo.TYPE_HEARING_AID
-
-  if (enabled || (control != null && (classic || (!modern && reported)))) {
+  if (enabled || classic || (!modern && reported)) {
     CallScreenMenuToggle(
       title = stringResource(R.string.CallOverflowPopupWindow__high_quality_bluetooth_audio),
       checked = enabled,
       onCheckedChange = onChange
-    )
-  } else if (reported || bluetooth || (previousHq && control == null)) {
-    val reason = if (control == null) R.string.CallOverflowPopupWindow__hq_system else R.string.CallOverflowPopupWindow__hq_route
-    Text(
-      text = stringResource(reason),
-      style = MaterialTheme.typography.bodyMedium,
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
   }
 }
@@ -621,6 +609,36 @@ private fun currentCallDeviceType(): Int? {
 
 """ + marker, "popup-scoped device listener")
 
+# Decide once before either call path initializes audio or registers a Telecom call.
+INTERACTOR = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/WebRtcInteractor.java"
+interactor = replace_once(read(INTERACTOR), """  boolean shouldUseTelecom() {
+    return AndroidTelecomUtil.getTelecomSupported();
+  }""", """  boolean shouldUseTelecom() {
+    if (!AndroidTelecomUtil.getTelecomSupported()) {
+      return false;
+    }
+
+    // Only the full Signal audio manager can release SCO for HQ playback.
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+      android.media.AudioManager audio = context.getSystemService(android.media.AudioManager.class);
+      if (audio != null) {
+        try {
+          for (android.media.AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
+            if (device.getType() == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO &&
+                !device.getProductName().toString().toLowerCase(java.util.Locale.ROOT).contains(" watch")) {
+              return false;
+            }
+          }
+        } catch (RuntimeException unavailable) {
+          // Keep the upstream choice if the platform cannot enumerate call devices.
+          return true;
+        }
+      }
+    }
+    return true;
+  }""", "select one audio owner at call setup")
+
+write(INTERACTOR, interactor)
 write(CONTROLS, controls)
 write(NOTICE, notice)
 write(STRINGS, strings)
