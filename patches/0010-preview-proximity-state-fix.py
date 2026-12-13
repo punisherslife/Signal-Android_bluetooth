@@ -538,7 +538,7 @@ patched_active = replace_once(patched_active, """    @JvmStatic
 patched_active = replace_once(patched_active, "  private var signalAudioManager: SignalAudioManager? = null\n", """  private var signalAudioManager: SignalAudioManager? = null
     set(value) {
       field = value
-      currentHq.value = if (value is TelecomAudioManager) null else value?.hqEnabledState
+      currentHq.value = value?.hqEnabledState
     }
 
 """, "manager lifecycle")
@@ -609,36 +609,187 @@ private fun currentCallDeviceType(): Int? {
 
 """ + marker, "popup-scoped device listener")
 
-# Decide once before either call path initializes audio or registers a Telecom call.
-INTERACTOR = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/WebRtcInteractor.java"
-interactor = replace_once(read(INTERACTOR), """  boolean shouldUseTelecom() {
-    return AndroidTelecomUtil.getTelecomSupported();
-  }""", """  boolean shouldUseTelecom() {
-    if (!AndroidTelecomUtil.getTelecomSupported()) {
-      return false;
+# R9: keep the original Telecom selection. Only an explicit HQ request on an
+# established classic headset route can start a one-way local audio handoff.
+CONTROLLER = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/TelecomCallController.kt"
+TELECOM = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/AndroidTelecomUtil.kt"
+SYSTEM_AUDIO = ROOT / "app/src/main/java/org/thoughtcrime/securesms/webrtc/audio/TelecomAudioManager.kt"
+PROCESSOR = ROOT / "app/src/main/java/org/thoughtcrime/securesms/service/webrtc/WebRtcActionProcessor.java"
+
+system_audio = replace_once(read(SYSTEM_AUDIO), "  override fun start() {", """  override fun setHighQualityBluetoothAudio(enabled: Boolean) {
+    if (!enabled || state != State.RUNNING) return
+    val device = bluetoothCommunicationDevice ?: return
+    if (device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+      org.thoughtcrime.securesms.dependencies.AppDependencies.signalCallManager.requestHqAudio(device.id)
+    }
+  }
+
+  override fun start() {""", "only request HQ from active Telecom audio")
+
+controller = replace_once(read(CONTROLLER), "  data class Disconnect(val cause: Int) : TelecomCommand()", """  data class Disconnect(val cause: Int) : TelecomCommand()
+  data class ReleaseForHq(val deviceId: Int) : TelecomCommand()""", "serialized local release")
+controller = replace_once(controller, "  fun disconnect(cause: Int) {", """  @Volatile
+  internal var releasedHqDeviceId: Int? = null
+    private set
+
+  internal fun requestHqAudio(deviceId: Int) {
+    if (!disconnected && currentAudioDevice == SignalAudioManager.AudioDevice.BLUETOOTH) {
+      commandChannel.trySend(TelecomCommand.ReleaseForHq(deviceId))
+    }
+  }
+
+  fun disconnect(cause: Int) {""", "enqueue on the existing controller")
+controller = replace_once(controller, "          is TelecomCommand.Disconnect -> {", """          is TelecomCommand.ReleaseForHq -> {
+            if (Build.VERSION.SDK_INT < 31 || !activated || disconnected || currentAudioDevice != SignalAudioManager.AudioDevice.BLUETOOTH) continue
+            val device = try {
+              AppDependencies.androidCallAudioManager.communicationDevice
+            } catch (_: SecurityException) {
+              null
+            } ?: continue
+            if (device.id != command.deviceId || device.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) continue
+
+            // Do not call Signal hangup. Wait for the Telecom scope to finish
+            // before the replacement manager requests focus or changes mode.
+            val result = try {
+              disconnect(DisconnectCause(DisconnectCause.LOCAL))
+            } catch (e: CancellationException) {
+              throw e
+            } catch (_: Exception) {
+              // No confirmed release. Keep the existing command loop.
+              continue
+            }
+            if (result is CallControlResult.Error && !disconnected) continue
+            if (result is CallControlResult.Success && !disconnected) {
+              releasedHqDeviceId = command.deviceId
+              disconnected = true
+            }
+            break
+          }
+          is TelecomCommand.Disconnect -> {""", "check live device before releasing Telecom")
+
+telecom = replace_once(read(TELECOM), "  private fun controllerFor(recipientId: RecipientId, callId: Long): TelecomCallController? {", """  @JvmStatic
+  fun requestHqAudio(recipientId: RecipientId, callId: Long, deviceId: Int) {
+    synchronized(controllers) {
+      controllerFor(recipientId, callId)?.requestHqAudio(deviceId)
+    }
+  }
+
+  private fun controllerFor(recipientId: RecipientId, callId: Long): TelecomCallController? {""", "address only the current call")
+ended = '          is TelecomCallController.StartResult.Ended -> Log.i(TAG, "The $direction call controller scope ended normally for recipientId=$recipientId callId=$callId")'
+telecom = replace_once(telecom, ended, """          is TelecomCallController.StartResult.Ended -> {
+            controller.releasedHqDeviceId?.let { deviceId ->
+              AppDependencies.signalCallManager.completeHqAudio(callId, deviceId)
+            }
+          }""", "complete only after normal Telecom teardown")
+
+anchor = "  public void setTelecomApproved(long callId, @NonNull RecipientId recipientId) {"
+patched_manager = replace_once(patched_manager, anchor, """  public void requestHqAudio(int deviceId) {
+    process((s, p) -> p.requestHqAudio(s, deviceId));
+  }
+
+  public void completeHqAudio(long callId, int deviceId) {
+    process((s, p) -> p.completeHqAudio(s, callId, deviceId));
+  }
+
+""" + anchor, "use the existing call state executor")
+
+anchor = "  protected @NonNull WebRtcServiceState handleSetTelecomApproved(@NonNull WebRtcServiceState currentState, long callId, RecipientId recipientId) {"
+processor = replace_once(read(PROCESSOR), anchor, """  final @NonNull WebRtcServiceState requestHqAudio(@NonNull WebRtcServiceState state, int deviceId) {
+    RemotePeer peer = state.getCallInfoState().getActivePeer();
+    if (peer != null && peer.getState() == CallState.CONNECTED && state.getCallSetupState(peer).usesTelecom()) {
+      AndroidTelecomUtil.requestHqAudio(peer.getId(), peer.getCallId().longValue(), deviceId);
+    }
+    return state;
+  }
+
+  final @NonNull WebRtcServiceState completeHqAudio(@NonNull WebRtcServiceState state, long callId, int deviceId) {
+    RemotePeer peer = state.getCallInfoState().getActivePeer();
+    if (peer == null || peer.getCallId().longValue() != callId || peer.getState() != CallState.CONNECTED || !state.getCallSetupState(peer).usesTelecom()) {
+      return state;
     }
 
-    // Only the full Signal audio manager can release SCO for HQ playback.
-    if (android.os.Build.VERSION.SDK_INT >= 31) {
-      android.media.AudioManager audio = context.getSystemService(android.media.AudioManager.class);
-      if (audio != null) {
-        try {
-          for (android.media.AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
-            if (device.getType() == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO &&
-                !device.getProductName().toString().toLowerCase(java.util.Locale.ROOT).contains(" watch")) {
-              return false;
-            }
-          }
-        } catch (RuntimeException unavailable) {
-          // Keep the upstream choice if the platform cannot enumerate call devices.
-          return true;
-        }
+    boolean video = state.getLocalDeviceState().getCameraState().isEnabled() || state.getLocalDeviceState().isScreenSharing();
+    if (!ActiveCallManager.resumeHqAudio(deviceId, video)) {
+      return state;
+    }
+    webRtcInteractor.setCallInProgressNotification(org.thoughtcrime.securesms.webrtc.CallNotificationBuilder.TYPE_ESTABLISHED, peer, video, false);
+    return state.builder()
+                .changeCallSetupState(new CallId(callId))
+                .usesTelecom(false)
+                .build();
+  }
+
+""" + anchor, "commit ownership on matching connected call only")
+
+# Reuse Signal's serialized shutdown and replacement path; do not create a call.
+anchor = "    @JvmStatic\n    fun sendAudioManagerCommand(context: Context, command: AudioManagerCommand) {"
+patched_active = replace_once(patched_active, anchor, """    @JvmStatic
+    fun resumeHqAudio(deviceId: Int, video: Boolean): Boolean {
+      return activeCallManagerLock.withLock {
+        val active = activeCallManager ?: return@withLock false
+        if (Build.VERSION.SDK_INT < 31 || active.signalAudioManager !is TelecomAudioManager) return@withLock false
+        active.sendAudioCommand(AudioManagerCommand.Initialize(false), deviceId, video)
+        true
       }
     }
-    return true;
-  }""", "select one audio owner at call setup")
 
-write(INTERACTOR, interactor)
+""" + anchor, "replace only an existing Telecom owner")
+patched_active = replace_once(patched_active, "  fun sendAudioCommand(audioCommand: AudioManagerCommand) {", """  fun sendAudioCommand(audioCommand: AudioManagerCommand) {
+    sendAudioCommand(audioCommand, null, false)
+  }
+
+  private fun sendAudioCommand(audioCommand: AudioManagerCommand, resumeDeviceId: Int?, video: Boolean) {""", "reuse full manager initialization")
+patched_active = replace_once(patched_active, "    signalAudioManager!!.handleCommand(audioCommand)", """    val manager = signalAudioManager!!
+    if (Build.VERSION.SDK_INT >= 31 && resumeDeviceId != null && manager is org.thoughtcrime.securesms.webrtc.audio.FullSignalAudioManagerApi31) {
+      manager.resumeHqAudio(resumeDeviceId, video)
+    } else {
+      manager.handleCommand(audioCommand)
+    }""", "resume without normal ring or answer commands")
+patched_active = replace_once(patched_active, "    this.usesTelecom = usesTelecom", """    val leftTelecom = this.usesTelecom && !usesTelecom
+    this.usesTelecom = usesTelecom
+    if (leftTelecom) {
+      retryPstnCallAnsweredListener()
+    }""", "resume cellular interruption monitoring")
+
+api31 = replace_once(api31, "  override fun initialize() {", """  internal fun resumeHqAudio(deviceId: Int, video: Boolean) {
+    handler.post {
+      defaultAudioDevice = if (video || !androidAudioManager.hasEarpiece(context)) AudioDevice.SPEAKER_PHONE else AudioDevice.EARPIECE
+      initializeAudio(deviceId)
+    }
+  }
+
+  override fun initialize() {
+    initializeAudio(null)
+  }
+
+  private fun initializeAudio(resumeDeviceId: Int?) {""", "silent audio initialization")
+api31 = replace_once(api31, """      setMicrophoneMute(false)
+
+      updateAudioDeviceState()""", """      if (resumeDeviceId == null) {
+        setMicrophoneMute(false)
+      } else {
+        // RingRTC still owns the live mute flag. Do not touch it or play a connect tone.
+        savedAudioMode = AudioManager.MODE_NORMAL
+        val headset = androidAudioManager.availableCommunicationDevices.firstOrNull {
+          it.id == resumeDeviceId && it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        }
+        if (headset != null) {
+          hqBluetoothAudioEnabled = true
+          highQualityBluetoothDeviceId = headset.id
+          androidAudioManager.clearCommunicationDevice()
+          setMode(AudioManager.MODE_NORMAL, "setHighQualityBluetoothAudio")
+        } else {
+          setMode(AudioManager.MODE_IN_COMMUNICATION, "start")
+        }
+      }
+
+      updateAudioDeviceState()""", "recheck device after release and fall back if unplugged")
+api31 = replace_once(api31, "      state = State.PREINITIALIZED", "      state = if (resumeDeviceId == null) State.PREINITIALIZED else State.RUNNING", "skip the second accept sequence")
+
+write(SYSTEM_AUDIO, system_audio)
+write(CONTROLLER, controller)
+write(TELECOM, telecom)
+write(PROCESSOR, processor)
 write(CONTROLS, controls)
 write(NOTICE, notice)
 write(STRINGS, strings)
