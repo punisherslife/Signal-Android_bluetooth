@@ -107,11 +107,6 @@ def patch_popup(text: str) -> str:
       onCheckedChange = onProximitySensorClick
     )
     StrongNoiseSuppressionToggle()
-    CallScreenMenuOption(
-      imageVector = ImageVector.vectorResource(R.drawable.symbol_switch_24),
-      title = stringResource(R.string.CallOverflowPopupWindow__refresh_audio),
-      onClick = { HqCallGainBridge.refresh() }
-    )
 '''
     text = replace_once(text, old_proximity, new_proximity, "proximity menu block")
 

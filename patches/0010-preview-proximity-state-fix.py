@@ -427,20 +427,42 @@ STRINGS = ROOT / "app/src/main/res/values/strings.xml"
 
 controls = replace_once(read(CONTROLS), "  modifier: Modifier = Modifier\n",
                         "  modifier: Modifier = Modifier,\n  onAudioRefresh: () -> Unit = {}\n", "refresh callback")
-controls = replace_once(controls, "        ToggleMicButton(\n", """        val lastMute = remember(callScreenControlsListener, hasRecordAudioPermission) {
-          androidx.compose.runtime.mutableLongStateOf(-1L)
-        }
+controls = replace_once(controls, "        ToggleMicButton(\n", """        val canRefresh = hasRecordAudioPermission && callControlsState.displayEndCallButton
+        val gesture = remember(callScreenControlsListener, canRefresh) { MicRefreshGesture() }
         ToggleMicButton(
 """, "gesture lifetime")
 controls = replace_once(controls, "          onChange = callScreenControlsListener::onMicChanged", """          onChange = { enabled ->
-            val now = android.os.SystemClock.elapsedRealtime()
-            val mutedAt = lastMute.longValue
-            lastMute.longValue = if (!enabled && hasRecordAudioPermission) now else -1L
+            val refresh = canRefresh && gesture.tap(enabled, android.os.SystemClock.elapsedRealtime())
             callScreenControlsListener.onMicChanged(enabled)
-            if (enabled && hasRecordAudioPermission && mutedAt >= 0L && now - mutedAt in 1L..700L) {
+            if (refresh) {
               onAudioRefresh()
             }
-          }""", "local mute then unmute only")
+          }""", "two local mute and unmute cycles")
+controls = controls.rstrip() + """
+
+// Only observe local button requests. Do not synthesize or delay microphone changes.
+private class MicRefreshGesture {
+  private var taps = 0
+  private var startedAt = 0L
+  private var lastTap = 0L
+
+  fun tap(enabled: Boolean, now: Long): Boolean {
+    if (now - lastTap > 600L || now - startedAt > 1500L || enabled != (taps % 2 == 1)) {
+      taps = 0
+    }
+    if (taps == 0) {
+      if (enabled) return false
+      startedAt = now
+    }
+
+    lastTap = now
+    taps++
+    if (taps < 4) return false
+    taps = 0
+    return true
+  }
+}
+"""
 
 notice = replace_once(read(NOTICE), """  Row(
     horizontalArrangement = spacedBy(8.dp),""", """  CallStateUpdatePopup(callControlsChange.iconRes, callControlsChange.stringRes, modifier)
@@ -491,10 +513,10 @@ patched_call_screen = replace_once(patched_call_screen, """        AnimatedCallS
           }
           AnimatedCallStateUpdate(callControlsChange = callScreenState.callControlsChange)
         }""", "stack status above normal mute message")
-strings = replace_once(read(STRINGS), '    <string name="CallOverflowPopupWindow__refresh_audio">', '''    <string name="CallOverflowPopupWindow__refreshing_audio">Refreshing call audio…</string>
+strings = replace_once(read(STRINGS), '</resources>', '''    <string name="CallOverflowPopupWindow__refreshing_audio">Refreshing call audio…</string>
     <string name="CallOverflowPopupWindow__hq_system">High quality Bluetooth audio is unavailable on system-managed calls.</string>
     <string name="CallOverflowPopupWindow__hq_route">High quality Bluetooth audio requires an active classic Bluetooth call route.</string>
-    <string name="CallOverflowPopupWindow__refresh_audio">''', "audio notices")
+</resources>''', "audio notices")
 
 # Only publish booleans. A Compose observer must not retain a call manager or a device.
 patched_audio = replace_once(patched_audio, "  protected var hqBluetoothAudioEnabled = false\n", """  protected var hqBluetoothAudioEnabled = false

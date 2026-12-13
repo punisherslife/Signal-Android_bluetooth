@@ -97,6 +97,8 @@ def patch_popup(text: str) -> str:
             "androidx.compose.runtime.remember",
             "androidx.compose.runtime.setValue",
             "androidx.compose.ui.platform.LocalContext",
+            "androidx.compose.ui.semantics.contentDescription",
+            "androidx.compose.ui.semantics.semantics",
             "kotlin.math.roundToInt",
             "org.thoughtcrime.securesms.webrtc.audio.HqCallGainBridge",
         ],
@@ -144,11 +146,7 @@ private fun HqCallGainSlider() {
     mutableIntStateOf(HqCallGainBridge.getSavedGainPercent(context, output))
   }
 
-  Text(
-    text = stringResource(R.string.CallOverflowPopupWindow__call_volume),
-    style = MaterialTheme.typography.bodyMedium,
-    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-  )
+  val volumeLabel = stringResource(R.string.CallOverflowPopupWindow__call_volume)
   Row(
     horizontalArrangement = spacedBy(12.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -170,7 +168,9 @@ private fun HqCallGainSlider() {
       },
       valueRange = 0f..200f,
       steps = 39,
-      modifier = Modifier.weight(1f)
+      modifier = Modifier
+        .weight(1f)
+        .semantics { contentDescription = volumeLabel }
     )
     Text(
       text = "$gainPercent%",
@@ -389,7 +389,6 @@ updated = replace_once(read(manager), anchor,
     "shared Telecom and full manager route")
 strings = ROOT / "app/src/main/res/values/strings.xml"
 labels = replace_once(read(strings), "</resources>", """    <string name="CallOverflowPopupWindow__call_volume">Call volume</string>
-    <string name="CallOverflowPopupWindow__refresh_audio">Refresh call audio</string>
 </resources>""", "call audio labels")
 audio = replace_once(read(AUDIO), "        is AudioManagerCommand.Stop -> stop(command.playDisconnect)",
     """        is AudioManagerCommand.Stop -> {
