@@ -1,6 +1,6 @@
 {
-  "signal_tag": "v8.38.4",
-  "signal_commit": "0f4442a88e5e1c8dc1f437bd44554e27ebc3307a",
+  "signal_tag": "v8.39.5",
+  "signal_commit": "6e825c64f55780806626e746415d22646af3f366",
   "ringrtc_version": "2.77.0",
   "ringrtc_commit": "c7bb55a71a65e1711b7c76c31ec31c6f69ae96e3",
   "webrtc_tag": "8037h",

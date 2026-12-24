@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise patch composition and rollback on files from the real pinned source.
 
-Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.38.4
+Usage: python3 tests/test_patch_stack.py /path/to/clean/Signal-v8.39.5
 Only the patch-target files are copied. The supplied checkout is never edited.
 """
 import ast
