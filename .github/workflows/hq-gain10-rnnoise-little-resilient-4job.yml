@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: Audited Signal tag (this kit supports v8.38.4)
+        description: Audited Signal tag (this kit supports v8.39.5)
         type: string
         required: true
-        default: v8.38.4
+        default: v8.39.5
       rebuild_native:
         description: Force a fresh native build instead of reusing a matching checkpoint
         type: boolean
