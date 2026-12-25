@@ -82,8 +82,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash gradlew -I ../tools/hq-gain/resolve-ringrtc.init.gradle \
-            :Signal-Android:copyHqGainRingRtc --no-configuration-cache --stacktrace
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          resolve() {
+            bash gradlew -I ../tools/hq-gain/resolve-ringrtc.init.gradle \
+              :Signal-Android:copyHqGainRingRtc --no-configuration-cache --stacktrace "$@"
+          }
+          if resolve 2>&1 | tee "$log"; then
+            exit 0
+          else
+            status=$?
+          fi
+          if ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD)|Read timed out|Connection reset' "$log"; then
+            exit "$status"
+          fi
+          echo "::warning::Dependency lookup failed. Retrying once in 15 seconds with refreshed metadata."
+          sleep 15
+          resolve --refresh-dependencies --info
       - name: Install pinned native build dependencies
         if: steps.native_cache.outputs.cache-hit != 'true'
         shell: bash
