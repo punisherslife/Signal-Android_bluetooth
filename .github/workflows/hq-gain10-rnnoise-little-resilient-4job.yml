@@ -172,6 +172,26 @@ jobs:
       - name: Install matching native AAR
         shell: bash
         run: python3 tools/optimized-kit/native-handoff.py install "$RUNNER_TEMP/rnnoise-handoff" . --source signal
+      - name: Bound Robolectric memory in Signal CI
+        working-directory: signal
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Gradle/Kotlin daemon settings do not cover the separate unit-test JVM.
+          # Recycle that JVM periodically so Robolectric sandboxes cannot accumulate
+          # for the whole suite. Only this runner's app test task is changed.
+          test -f app/build.gradle.kts
+          cat >> app/build.gradle.kts <<'KOTLIN'
+
+          tasks.withType<Test>().configureEach {
+            if (name == "testPlayProdDebugUnitTest") {
+              maxParallelForks = 1
+              maxHeapSize = "3g"
+              forkEvery = 64L
+              jvmArgs("-XX:+ExitOnOutOfMemoryError")
+            }
+          }
+          KOTLIN
       - name: Run Signal CI
         working-directory: signal
         shell: bash
