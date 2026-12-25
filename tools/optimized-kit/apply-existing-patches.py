@@ -26,11 +26,11 @@ def main():
             raise SystemExit(f'Missing required patch: {path}')
         source = path.read_text(encoding='utf-8')
         compile(source, str(path), 'exec')
-        # The reviewed scripts declare their touched app paths as literals.
+        # The reviewed scripts declare their touched source paths as literals.
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 rel = node.value
-                if rel.startswith('app/') and '\n' not in rel:
+                if rel.startswith(('app/', 'feature/app-settings/src/main/java/')) and '\n' not in rel:
                     target = root / rel
                     if not target.resolve().is_relative_to(root) or target.is_symlink():
                         raise SystemExit(f'Unsafe patch target: {target}')

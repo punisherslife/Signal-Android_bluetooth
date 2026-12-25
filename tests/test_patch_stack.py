@@ -19,7 +19,7 @@ SOURCE=Path(sys.argv[1]).resolve()
 targets=set()
 for p in (KIT/'patches').glob('*.py'):
     for n in ast.walk(ast.parse(p.read_text())):
-        if isinstance(n,ast.Constant) and isinstance(n.value,str) and n.value.startswith('app/') and '\n' not in n.value:
+        if isinstance(n,ast.Constant) and isinstance(n.value,str) and n.value.startswith(('app/', 'feature/app-settings/src/main/java/')) and '\n' not in n.value:
             targets.add(n.value)
 
 

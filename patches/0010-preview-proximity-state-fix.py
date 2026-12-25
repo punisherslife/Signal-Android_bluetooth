@@ -622,6 +622,64 @@ interactor = replace_once(read(INTERACTOR), """  boolean shouldUseTelecom() {
     return AndroidTelecomUtil.getTelecomSupported();
   }""", "choose the audio owner before Telecom registration")
 
+# Experimental status-bar timer preference. Keep CallStyle and all call actions.
+SETTINGS = ROOT / "app/src/main/java/org/thoughtcrime/securesms/keyvalue/SettingsValues.kt"
+ENTRY = ROOT / "app/src/main/java/org/thoughtcrime/securesms/components/settings/app/notifications/NotificationsSettingsEntry.kt"
+SCREEN = ROOT / "feature/app-settings/src/main/java/org/signal/appsettings/notifications/NotificationsSettingsScreen.kt"
+BUILDER = ROOT / "app/src/main/java/org/thoughtcrime/securesms/webrtc/CallNotificationBuilder.java"
+
+settings = replace_once(read(SETTINGS), '    const val CALL_VIBRATE_ENABLED = "settings.call.vibrate.enabled"', '''    const val CALL_VIBRATE_ENABLED = "settings.call.vibrate.enabled"
+    const val CALL_TIMER_HIDDEN = "settings.call.timer.hidden"''', 'timer key')
+settings = replace_once(settings, '  var isCallVibrateEnabled: Boolean by booleanValue(CALL_VIBRATE_ENABLED, true)', '''  var isCallVibrateEnabled: Boolean by booleanValue(CALL_VIBRATE_ENABLED, true)
+  var isCallTimerHidden: Boolean by booleanValue(CALL_TIMER_HIDDEN, false)''', 'timer default')
+strings = replace_once(strings, '</resources>', '''    <string name="CallNotificationBuilder__hide_call_timer">Hide call timer</string>
+</resources>''', 'timer label')
+
+screen = replace_once(read(SCREEN), '  modifier: Modifier = Modifier\n) {', '''  modifier: Modifier = Modifier,
+  callTimerRow: (@Composable () -> Unit)? = null
+) {''', 'timer row slot')
+vibrate_end = '''          modifier = Modifier.testTag(NotificationsSettingsTestTags.ROW_CALL_VIBRATE)
+        )
+      }'''
+screen = replace_once(screen, vibrate_end, vibrate_end + '''
+
+      if (callTimerRow != null) {
+        item { callTimerRow() }
+      }''', 'timer position')
+
+entry = replace_once(read(ENTRY), 'import androidx.compose.runtime.remember\n', '''import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
+''', 'timer compose imports')
+entry = replace_once(entry, 'import org.signal.core.ui.compose.CollectActions', '''import org.signal.core.ui.compose.CollectActions
+import org.signal.core.ui.compose.Rows''', 'timer row import')
+entry = replace_once(entry, 'import org.thoughtcrime.securesms.components.PromptBatterySaverDialogFragment', '''import org.thoughtcrime.securesms.R
+import org.thoughtcrime.securesms.components.PromptBatterySaverDialogFragment
+import org.thoughtcrime.securesms.keyvalue.SignalStore''', 'timer settings imports')
+entry = replace_once(entry, '    onEvent = viewModel::onEvent\n  )', '''    onEvent = viewModel::onEvent,
+    callTimerRow = {
+      val hidden = remember { mutableStateOf(SignalStore.settings.isCallTimerHidden) }
+      Rows.ToggleRow(
+        text = stringResource(R.string.CallNotificationBuilder__hide_call_timer),
+        checked = hidden.value,
+        onCheckChanged = { hide ->
+          SignalStore.settings.isCallTimerHidden = hide
+          hidden.value = hide
+        }
+      )
+    }
+  )''', 'timer toggle')
+
+ongoing = '      builder.setContentText(getOngoingCallContentText(context, recipient, isVideoCall));'
+builder = replace_once(read(BUILDER), ongoing, ongoing + '''
+      if (type == TYPE_ESTABLISHED && SignalStore.settings().isCallTimerHidden()) {
+        builder.setWhen(0L).setShowWhen(false);
+      }''', 'ongoing notification timestamp')
+
+write(SETTINGS, settings)
+write(ENTRY, entry)
+write(SCREEN, screen)
+write(BUILDER, builder)
 write(INTERACTOR, interactor)
 write(CONTROLS, controls)
 write(NOTICE, notice)
